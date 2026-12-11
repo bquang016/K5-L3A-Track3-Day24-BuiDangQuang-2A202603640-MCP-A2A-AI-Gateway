@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Case Review · MCP App</title>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --ok: #22c55e; --warn: #f59e0b; --err: #ef4444; }
+    body { margin: 0; padding: 16px; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); font-size: 14px; }
+    .card { background: var(--card); border-radius: 10px; padding: 14px 16px; margin-bottom: 12px; border: 1px solid #334155; }
+    h1, h2 { margin: 0 0 8px; font-weight: 600; }
+    h1 { font-size: 18px; color: var(--accent); }
+    h2 { font-size: 14px; color: #cbd5e1; text-transform: uppercase; letter-spacing: 0.04em; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+    .kv { background: #0f172a; padding: 8px 10px; border-radius: 6px; }
+    .kv .k { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+    .kv .v { font-weight: 600; margin-top: 2px; word-break: break-all; }
+    ul { list-style: none; padding: 0; margin: 0; }
+    li { padding: 6px 8px; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; gap: 8px; }
+    li:last-child { border-bottom: none; }
+    .badge { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .badge-ok { background: #14532d; color: #86efac; }
+    .badge-warn { background: #78350f; color: #fde68a; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    select, button { background: #0f172a; color: var(--text); border: 1px solid #475569; border-radius: 6px; padding: 6px 10px; font-size: 13px; }
+    button { background: var(--accent); color: #0f172a; font-weight: 600; border: none; cursor: pointer; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    #status { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1 id="title">Case Review (waiting for tool result...)</h1>
+    <div class="grid" id="summary"></div>
+  </div>
+  <div class="card">
+    <h2>Financial Resolution &amp; Responsible Parties</h2>
+    <ul id="financial"></ul>
+  </div>
+  <div class="card">
+    <h2>Evidence Provenance</h2>
+    <ul id="evidence"></ul>
+  </div>
+  <div class="card">
+    <h2>Trace Timeline</h2>
+    <ul id="timeline"></ul>
+  </div>
+  <div class="card">
+    <h2>Operator Review Action</h2>
+    <div class="row">
+      <select id="reason">
+        <option value="HIGH_REFUND_AMOUNT">HIGH_REFUND_AMOUNT</option>
+        <option value="LOW_CONFIDENCE">LOW_CONFIDENCE</option>
+        <option value="DATA_CONFLICT_CHECK">DATA_CONFLICT_CHECK</option>
+        <option value="UNLINKED_EVIDENCE">UNLINKED_EVIDENCE</option>
+        <option value="MANUAL_AUDIT_REQUIRED">MANUAL_AUDIT_REQUIRED</option>
+      </select>
+      <button id="flagBtn" disabled>Flag Case</button>
+    </div>
+    <div id="status"></div>
+  </div>
+
+  <script>
+    (function () {
+      let nextId = 1;
+      let currentCaseId = null;
+      const pending = new Map();
+
+      function send(msg) {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage(msg, "*");
+        }
+      }
+
+      function request(method, params) {
+        const id = nextId++;
+        return new Promise((resolve, reject) => {
+          pending.set(id, { resolve, reject });
+          send({ jsonrpc: "2.0", id, method, params });
+        });
+      }
+
+      function notify(method, params) {
+        send({ jsonrpc: "2.0", method, params });
+      }
+
+      function reportSize() {
+        notify("ui/notifications/size-changed", {
+          width: document.documentElement.scrollWidth,
+          height: document.documentElement.scrollHeight,
+        });
+      }
+
+      function clear(el) {
+        while (el.firstChild) el.removeChild(el.firstChild);
+      }
+
+      function addKv(container, key, value) {
+        const box = document.createElement("div");
+        box.className = "kv";
+        const k = document.createElement("div");
+        k.className = "k";
+        k.textContent = key;
+        const v = document.createElement("div");
+        v.className = "v";
+        v.textContent = String(value);
+        box.appendChild(k);
+        box.appendChild(v);
+        container.appendChild(box);
+      }
+
+      function renderCase(data) {
+        if (!data || !data.case_id) return;
+        currentCaseId = data.case_id;
+        document.getElementById("title").textContent = "Case " + data.case_id;
+        document.getElementById("flagBtn").disabled = false;
+
+        const summary = document.getElementById("summary");
+        clear(summary);
+        const a = data.assessment || {};
+        addKv(summary, "Primary Issue", a.primary_issue || "-");
+        addKv(summary, "Status", a.case_status || "-");
+        addKv(summary, "Confidence", a.confidence != null ? a.confidence : "-");
+        addKv(summary, "Data Conflicts", (data.data_conflicts || []).length);
+
+        const finEl = document.getElementById("financial");
+        clear(finEl);
+        const fin = data.financial_resolution || {};
+        const liSum = document.createElement("li");
+        liSum.textContent = "Recommended Refund: " + (fin.recommended_refund_brl || 0) + " " + (fin.currency || "BRL");
+        finEl.appendChild(liSum);
+        (fin.refund_lines || []).forEach((line) => {
+          const li = document.createElement("li");
+          li.textContent = line.reason_code + " (" + line.entity_id + "): " + line.amount_brl + " BRL";
+          finEl.appendChild(li);
+        });
+        (data.responsible_parties || []).forEach((p) => {
+          const li = document.createElement("li");
+          li.textContent = "Responsible: " + p.party_type + (p.party_id ? " (" + p.party_id + ")" : "");
+          finEl.appendChild(li);
+        });
+
+        const evEl = document.getElementById("evidence");
+        clear(evEl);
+        (data.evidence_refs || []).forEach((item) => {
+          const li = document.createElement("li");
+          const left = document.createElement("span");
+          left.textContent = item.evidence_ref;
+          const badge = document.createElement("span");
+          badge.className = "badge " + (item.linked ? "badge-ok" : "badge-warn");
+          badge.textContent = item.linked ? ("consumed by " + item.consumed_by.join(", ")) : "không liên kết";
+          li.appendChild(left);
+          li.appendChild(badge);
+          evEl.appendChild(li);
+        });
+
+        const tlEl = document.getElementById("timeline");
+        clear(tlEl);
+        (data.timeline || []).forEach((ev) => {
+          const li = document.createElement("li");
+          const left = document.createElement("span");
+          left.textContent = "[" + ev.actor + "] " + ev.event_type + (ev.decision_code ? " · " + ev.decision_code : "");
+          const right = document.createElement("span");
+          right.textContent = ev.occurred_at || "";
+          li.appendChild(left);
+          li.appendChild(right);
+          tlEl.appendChild(li);
+        });
+
+        reportSize();
+      }
+
+      window.addEventListener("message", (event) => {
+        if (event.source !== window.parent) return;
+        const msg = event.data;
+        if (!msg || msg.jsonrpc !== "2.0") return;
+
+        if (msg.id != null && pending.has(msg.id)) {
+          const handler = pending.get(msg.id);
+          pending.delete(msg.id);
+          if (msg.error) handler.reject(msg.error);
+          else handler.resolve(msg.result);
+          return;
+        }
+        if (msg.method === "ui/notifications/tool-result" && msg.params) {
+          renderCase(msg.params.structuredContent || null);
+        }
+      });
+
+      document.getElementById("flagBtn").addEventListener("click", async () => {
+        if (!currentCaseId) return;
+        const reason = document.getElementById("reason").value;
+        const statusEl = document.getElementById("status");
+        statusEl.textContent = "Flagging " + currentCaseId + "...";
+        try {
+          await request("tools/call", {
+            name: "flag_case",
+            arguments: { case_id: currentCaseId, reason_code: reason },
+          });
+          statusEl.textContent = "Flagged " + currentCaseId + " (" + reason + ").";
+        } catch (err) {
+          statusEl.textContent = "Failed: " + (err && err.message ? err.message : String(err));
+        }
+        reportSize();
+      });
+
+      request("ui/initialize", {
+        protocolVersion: "2026-01-26",
+        appInfo: { name: "case-review-ui", version: "0.1.0" },
+        appCapabilities: {},
+      })
+        .then(() => {
+          notify("ui/notifications/initialized", {});
+          reportSize();
+        })
+        .catch(() => {});
+    })();
+  </script>
+</body>
+</html>

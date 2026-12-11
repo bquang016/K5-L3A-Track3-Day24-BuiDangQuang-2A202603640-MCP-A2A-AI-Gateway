@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Day 24 · AG-UI Live Investigation</title>
+  <style>
+    :root { --bg: #0f172a; --panel: #1e293b; --border: #334155; --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
+    header { padding: 12px 18px; border-bottom: 1px solid var(--border); display: flex; gap: 10px; align-items: center; }
+    header h1 { margin: 0; font-size: 16px; color: var(--accent); margin-right: auto; }
+    input, button { padding: 7px 10px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: var(--text); font-size: 13px; }
+    button { background: var(--accent); color: #0f172a; font-weight: 600; border: none; cursor: pointer; }
+    main { flex: 1; display: grid; grid-template-columns: 1.2fr 1fr; gap: 12px; padding: 12px; overflow: hidden; }
+    .pane { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; overflow: hidden; }
+    .pane h2 { margin: 0; padding: 10px 14px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid var(--border); color: #cbd5e1; }
+    .scroll { flex: 1; overflow-y: auto; padding: 12px 14px; }
+    .ev { padding: 6px 8px; border-bottom: 1px solid var(--border); font-size: 13px; }
+    .ev .meta { color: var(--muted); font-size: 11px; }
+    .msg { margin-bottom: 10px; padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+    .msg.user { background: #1d4ed8; align-self: flex-end; }
+    .msg.assistant { background: #0f172a; border: 1px solid var(--border); }
+    .chat-bar { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--border); }
+    .chat-bar input { flex: 1; }
+    pre { background: #0f172a; padding: 10px; border-radius: 6px; font-size: 12px; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Day 24 · AG-UI Live Investigation</h1>
+    <input id="caseInput" value="L3A_MOCK_021" placeholder="L3A_MOCK_001" />
+    <button id="runBtn">Investigate Case</button>
+  </header>
+  <main>
+    <section class="pane">
+      <h2>Investigation Timeline &amp; State</h2>
+      <div class="scroll">
+        <div id="statusBadge" style="margin-bottom:8px;color:#94a3b8;">Idle</div>
+        <div id="timeline"></div>
+        <h3 style="font-size:12px;color:#94a3b8;margin-top:14px;">Final Output</h3>
+        <pre id="outputJson">{}</pre>
+      </div>
+    </section>
+    <section class="pane">
+      <h2>Follow-up Chat (Output-grounded)</h2>
+      <div class="scroll" id="chatLog"></div>
+      <div class="chat-bar">
+        <input id="chatInput" placeholder="Hỏi: hoàn bao nhiêu? ai chịu trách nhiệm? bằng chứng nào?" />
+        <button id="sendBtn">Send</button>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const threadId = "thread_" + Math.random().toString(36).slice(2, 10);
+    let state = { status: "idle", case_id: null, timeline: [], output: null };
+
+    function applyPatch(obj, ops) {
+      for (const op of ops) {
+        if (op.op === "add" && op.path === "/timeline/-") {
+          obj.timeline.push(op.value);
+        } else if (op.op === "replace" && op.path === "/output") {
+          obj.output = op.value;
+        } else if (op.op === "replace" && op.path === "/status") {
+          obj.status = op.value;
+        }
+      }
+    }
+
+    function renderState() {
+      document.getElementById("statusBadge").textContent =
+        "Status: " + state.status + (state.case_id ? " · " + state.case_id : "");
+      const tl = document.getElementById("timeline");
+      tl.textContent = "";
+      for (const item of state.timeline) {
+        const div = document.createElement("div");
+        div.className = "ev";
+        div.textContent = "[" + item.actor + "] " + item.event_type +
+          (item.tool_name ? " (" + item.tool_name + ")" : "") +
+          (item.decision_code ? " · " + item.decision_code : "");
+        tl.appendChild(div);
+      }
+      document.getElementById("outputJson").textContent = JSON.stringify(state.output || {}, null, 2);
+    }
+
+    function appendChat(role, text) {
+      const div = document.createElement("div");
+      div.className = "msg " + role;
+      div.textContent = text;
+      const log = document.getElementById("chatLog");
+      log.appendChild(div);
+      log.scrollTop = log.scrollHeight;
+      return div;
+    }
+
+    async function callAgent(messages, forwardedProps) {
+      const resp = await fetch("/api/agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          threadId,
+          runId: "run_" + Date.now(),
+          messages,
+          state,
+          tools: [],
+          context: [],
+          forwardedProps: forwardedProps || {},
+        }),
+      });
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let activeBubble = null;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const frames = buf.split("\n\n");
+        buf = frames.pop() || "";
+        for (const frame of frames) {
+          const line = frame.split("\n").find((l) => l.startsWith("data: "));
+          if (!line) continue;
+          const ev = JSON.parse(line.slice(6));
+          if (ev.type === "STATE_SNAPSHOT") {
+            state = ev.snapshot;
+            renderState();
+          } else if (ev.type === "STATE_DELTA") {
+            applyPatch(state, ev.delta || []);
+            renderState();
+          } else if (ev.type === "TEXT_MESSAGE_START") {
+            activeBubble = appendChat("assistant", "");
+          } else if (ev.type === "TEXT_MESSAGE_CONTENT" && activeBubble) {
+            activeBubble.textContent += ev.delta;
+          } else if (ev.type === "RUN_ERROR") {
+            appendChat("assistant", "ERROR: " + ev.message);
+          }
+        }
+      }
+    }
+
+    document.getElementById("runBtn").addEventListener("click", () => {
+      const cid = document.getElementById("caseInput").value.trim();
+      if (!cid) return;
+      appendChat("user", "Investigate " + cid);
+      callAgent([{ id: "u_" + Date.now(), role: "user", content: cid }], { case_id: cid });
+    });
+
+    document.getElementById("sendBtn").addEventListener("click", () => {
+      const q = document.getElementById("chatInput").value.trim();
+      if (!q) return;
+      document.getElementById("chatInput").value = "";
+      appendChat("user", q);
+      callAgent([{ id: "u_" + Date.now(), role: "user", content: q }], {});
+    });
+  </script>
+</body>
+</html>
