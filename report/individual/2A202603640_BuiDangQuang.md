@@ -119,4 +119,13 @@ Bài tập này là **mô phỏng**. Mỗi thành phần mô phỏng tạo ra m�
   - Stream SSE chuẩn `ag-ui-protocol`: `RUN_STARTED`, `STATE_SNAPSHOT`, `TOOL_CALL_START/ARGS/END/RESULT` (chỉ gửi tóm tắt `{evidence_ref, domain, found}`), `STEP_STARTED/FINISHED`, `STATE_DELTA` (JSON Patch), `TEXT_MESSAGE_START/CONTENT/END`, kết thúc bằng `RUN_FINISHED` hoặc `RUN_ERROR`.
   - Giao diện 2 khung (timeline + chat hỏi đáp bám sát output theo `threadId`), tự parse SSE bằng `fetch` (`ReadableStream`).
 - **Kiểm thử tự động:** `pytest advanced/tests -q` PASS (`3 passed`: `test_mcp_apps_case_review_end_to_end`, `test_agui_event_order_state_deltas_and_followup`, `test_agui_solver_exception_ends_with_run_error`).
+- **Ảnh chụp demo giao diện:**
+
+  **MCP Apps (`case-review` host trên `http://127.0.0.1:8013`, duyệt 3 case & đánh dấu 1 case vào `review/flags.jsonl`):**
+
+  ![MCP Apps Case Review Demo](assets/mcp-apps-demo.png)
+
+  **AG-UI (`http://127.0.0.1:8012` kết nối `mock-server --fault-rate 0.05`, timeline điều tra trực tiếp + chat hỏi đáp bám sát output):**
+
+  ![AG-UI Live Investigation Demo](assets/ag-ui-demo.png)
 

@@ -16,7 +16,11 @@ Thư mục này chứa cả 2 bài tập nâng cao (bonus):
 
 - **MCP Apps (`case-review`)**:
   ```powershell
+  # Chạy MCP server (stdio hoặc streamable-http cho ext-apps basic-host)
   .\.venv\Scripts\python.exe -m advanced.mcp_apps.server --root . --transport stdio
+  # Hoặc mở demo host trực tiếp trên trình duyệt (iframe sandbox + JSON-RPC postMessage):
+  .\.venv\Scripts\python.exe -m advanced.mcp_apps.demo_host --root . --port 8013
+  # Mở http://127.0.0.1:8013
   ```
 - **AG-UI web app** (cần `day24 mock-server` chạy ở terminal khác):
   ```powershell
